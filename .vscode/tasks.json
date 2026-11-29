@@ -1,0 +1,42 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Run NanoTrack GUI",
+            "type": "process",
+            "command": "uv",
+            "args": [
+                "run",
+                "--locked",
+                "rknn-nanotrack",
+                "--engine",
+                "simulator",
+                "--variant",
+                "fused",
+                "--sequence",
+                "person8_2",
+                "--gui",
+                "--output-dir",
+                "runs/nanotrack/vscode-gui"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "PYTHONPATH": "${workspaceFolder}/../nano_tracker/src"
+                }
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run NanoTrack GUI on Radxa",
+            "type": "process",
+            "command": "ssh",
+            "args": [
+                "-X",
+                "radxa@radxa",
+                "cd ~/projects/nanotracker && exec .venv/bin/python rknn_nanotrack.py --engine rk3566 --variant int8 --model-dir models/int8 --dataset dataset --sequence person8_2 --gui --box-outlines --usage --output-dir runs/gui"
+            ],
+            "problemMatcher": []
+        }
+    ]
+}

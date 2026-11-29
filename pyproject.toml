@@ -20,6 +20,7 @@ requires = ["setuptools>=68,<81"]
 build-backend = "setuptools.build_meta"
 
 [project.scripts]
+rknn-nanotrack = "rknn_nanotrack:main"
 rknn-mobilenet = "rknn_mobilenet:main"
 train-uav = "train_uav:main"
 
@@ -28,7 +29,7 @@ package = true
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [tool.setuptools]
-py-modules = ["rknn_mobilenet", "uav_data", "uav_model", "train_uav"]
+py-modules = ["rknn_mobilenet", "uav_data", "uav_model", "train_uav", "rknn_nanotrack", "nanotrack_models"]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu" }]

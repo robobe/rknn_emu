@@ -23,12 +23,12 @@ class Sequence:
     boxes: list[tuple[float, float, float, float] | None]
 
 
-def sequences() -> list[Sequence]:
-    config = (DATASET / "configSeqs.m").read_text()
+def sequences(dataset: Path = DATASET) -> list[Sequence]:
+    config = (dataset / "configSeqs.m").read_text()
     pattern = re.compile(r"struct\('name','([^']+)','path','[^']*\\([^\\]+)\\','startFrame',(\d+),'endFrame',(\d+)")
     result = []
     for name, folder, start, end in pattern.findall(config):
-        annotation = ANNOTATIONS / f"{name}.txt"
+        annotation = dataset / "anno/UAV123_10fps" / f"{name}.txt"
         if not annotation.exists():
             continue
         boxes = []

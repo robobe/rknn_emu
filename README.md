@@ -31,3 +31,7 @@ Playback uses the UAV123 ground-truth box to crop the target for classification 
 On the current training run, held-out balanced accuracy was 63.8% (42.0% majority-class baseline), and the RKNN simulator classified `person8/000001.jpg` as `person` at 97.6%. These are dataset-specific results, not a general object-detection benchmark.
 
 The first run exports and converts the fine-tuned model to ONNX and RKNN in `models/`. Toolkit2's simulator runs on the PC and does not measure RK3588 NPU performance.
+
+## NanoTrack V3 tracking benchmark
+
+See [NanoTrack V3 on Radxa Zero 3W](NANOTRACK_RK3566.md) for simulator playback, headless UAV123 evaluation, model conversion, and board deployment.
