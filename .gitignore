@@ -12,5 +12,5 @@ models/*.rknn
 models/*.pth
 check*.onnx
 *.egg-info/
-/models/nanotrack_*_rk3566/
+# /models/nanotrack_*_rk3566/
 /runs/
