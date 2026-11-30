@@ -34,9 +34,32 @@
             "args": [
                 "-X",
                 "radxa@radxa",
-                "cd ~/projects/nanotracker && exec .venv/bin/python rknn_nanotrack.py --engine rk3566 --variant int8 --model-dir models/int8 --dataset dataset --sequence person8_2 --gui --box-outlines --usage --output-dir runs/gui"
+                "cd ~/projects/nanotracker && exec .venv/bin/python rknn_nanotrack.py --engine rk3566 --variant int8 --native-nhwc --model-dir models/int8 --dataset dataset --sequence person8_2 --gui --box-outlines --usage --output-dir runs/gui"
             ],
             "problemMatcher": []
+        },
+        {
+            "label": "Run Fused INT8 Car GUI on Radxa",
+            "type": "process",
+            "command": "ssh",
+            "args": [
+                "-X",
+                "radxa@radxa",
+                "cd ~/projects/nanotracker && exec .venv/bin/python rknn_nanotrack.py --engine rk3566 --variant fused-int8 --model-dir models/fused-int8 --dataset carbench --sequence ${input:radxaCarSequence} --gui --box-outlines --usage --output-dir runs/fused-int8-${input:radxaCarSequence}-gui"
+            ],
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "radxaCarSequence",
+            "type": "pickString",
+            "description": "UAV123 sequence to play",
+            "options": [
+                "car1",
+                "car9"
+            ],
+            "default": "car1"
         }
     ]
 }

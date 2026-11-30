@@ -26,9 +26,10 @@ def fuse(source, output):
 
 
 class Models:
-    def __init__(self, engine, source, artifacts, variant, calibration=None, profile=False):
+    def __init__(self, engine, source, artifacts, variant, calibration=None, profile=False, native_nhwc=False):
         self.engine = engine
-        self.fused = variant == "fused"
+        self.fused = variant in ("fused", "fused-int8")
+        self.native_nhwc = native_nhwc
         self.sessions = {}
         self.inputs = {}
         self.timings = {}
@@ -67,9 +68,9 @@ class Models:
                     session = RKNN()
                 self.sessions[key] = session
                 if engine == "simulator":
-                    quantize = variant == "int8" and key == "search"
+                    quantize = (variant, key) in (("int8", "search"), ("fused-int8", "fused"))
                     if quantize and (calibration is None or not calibration.is_file()):
-                        raise ValueError("INT8 search requires a calibration list")
+                        raise ValueError("Quantization requires a calibration list")
                     self.check(session.config(target_platform="rk3566"), key, "config")
                     self.check(session.load_onnx(model=str(path), inputs=names, input_size_list=[list(shape) for shape in shapes]), key, "load ONNX")
                     self.check(session.build(do_quantization=quantize, dataset=str(calibration) if quantize else None), key, "build")
@@ -97,10 +98,15 @@ class Models:
         from time import perf_counter
 
         start = perf_counter()
-        values = [np.ascontiguousarray(value, dtype=np.float32) for value in values]
+        if self.native_nhwc:
+            values = [np.ascontiguousarray(value.transpose(0, 2, 3, 1), dtype=np.float32) for value in values]
+        else:
+            values = [np.ascontiguousarray(value, dtype=np.float32) for value in values]
         session = self.sessions[key]
         if self.engine == "onnx":
             outputs = session.run(None, dict(zip(self.inputs[key], values, strict=True)))
+        elif self.native_nhwc:
+            outputs = session.inference(inputs=values, data_format=["nhwc"] * len(values))
         else:
             outputs = session.inference(inputs=values, data_format=["nchw"] * len(values))
         self.timings[key] = perf_counter() - start

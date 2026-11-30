@@ -158,11 +158,12 @@ def display(frame, row, metrics_only=False, box_outlines=False, usage=None):
     return cv2.waitKey(1) not in (27, ord("q")) and cv2.getWindowProperty("NanoTrack V3", cv2.WND_PROP_VISIBLE) >= 1
 
 
-def calibrate(dataset, records, source, output):
+def calibrate(dataset, records, source, output, fused=False):
     output.mkdir(parents=True, exist_ok=True)
     models = Models("onnx", source, output, "split")
     files = []
     original = models.backbone
+    original_head = models.head
     capture_next = False
 
     def capture(image):
@@ -172,7 +173,16 @@ def calibrate(dataset, records, source, output):
             files.append(str(path.resolve()))
         return original(image)
 
+    def capture_head(template, search):
+        if capture_next:
+            path = output / f"template_{len(files)-1:04d}.npy"
+            np.save(path, np.ascontiguousarray(template))
+            files[-1] += f" {path.resolve()}"
+        return original_head(template, search)
+
     models.backbone = capture
+    if fused:
+        models.head = capture_head
     by_folder = {}
     for record in records:
         by_folder.setdefault(record.folder, []).append(record)
@@ -215,8 +225,8 @@ def summarize(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", choices=("onnx", "simulator", "rk3566"), default="simulator")
-    parser.add_argument("--variant", choices=("split", "int8", "fused"), default="split")
-    parser.add_argument("--sequence", default="bike1", help="Exact sequence name, held-out, or all")
+    parser.add_argument("--variant", choices=("split", "int8", "fused", "fused-int8"), default="split")
+    parser.add_argument("--sequence", default="bike1", help="Exact sequence, video folder, held-out, or all")
     parser.add_argument("--dataset", type=Path, default=DATASET)
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parent.parent / "nano_tracker/models/nanotrackv3")
     parser.add_argument("--model-dir", type=Path)
@@ -229,6 +239,7 @@ def main():
     parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--calibration", type=Path)
     parser.add_argument("--profile-device", action="store_true")
+    parser.add_argument("--native-nhwc", action="store_true", help="Pass NHWC buffers directly to Lite2")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--limit", type=int, help="Frame limit per sequence for smoke tests")
     args = parser.parse_args()
@@ -237,47 +248,79 @@ def main():
         parser.error("repeats and frame limit must be positive")
     if args.profile_device and (args.engine != "rk3566" or not args.limit):
         parser.error("--profile-device requires --engine rk3566 and --limit")
+    if args.native_nhwc and (args.engine != "rk3566" or args.profile_device):
+        parser.error("--native-nhwc requires Lite2 on RK3566")
     records = sequences(args.dataset)
     if args.calibrate:
-        calibrate(args.dataset, [r for r in records if not held_out(r.folder)], args.source, args.output_dir)
+        fused = args.variant == "fused-int8"
+        calibration = [r for r in records if not held_out(r.folder) and (not fused or r.folder not in ("car1", "car9"))]
+        calibrate(args.dataset, calibration, args.source, args.output_dir, fused)
         return
-    records = [r for r in records if args.sequence == "all" or r.name == args.sequence
+    records = [r for r in records if args.sequence == "all" or args.sequence in (r.name, r.folder)
                or (args.sequence == "held-out" and held_out(r.folder))]
     if not records:
         parser.error(f"No sequence matches {args.sequence}")
-    if args.gui and (len(records) != 1 or args.repeats != 1):
-        parser.error("GUI requires one sequence and one run")
-    if args.engine == "onnx" and args.variant == "int8":
+    if args.gui and (len({record.folder for record in records}) != 1 or args.repeats != 1):
+        parser.error("GUI requires one video folder and one run")
+    if args.engine == "onnx" and args.variant in ("int8", "fused-int8"):
         parser.error("INT8 requires an RKNN engine")
     model_dir = args.model_dir or Path("models") / f"nanotrack_{args.variant}_rk3566"
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    models = Models(args.engine, args.source, model_dir, args.variant, args.calibration, args.profile_device)
+    models = Models(args.engine, args.source, model_dir, args.variant, args.calibration, args.profile_device, args.native_nhwc)
     reports = []
     usage = Usage(args.engine == "rk3566") if args.gui and args.usage else None
     fields = ("sequence", "frame", "initialization", "estimated", "ground_truth", "iou", "fps",
               "decode", "tracking", "template", "crop", "search", "head", "fused", "update")
     try:
         for repeat in range(args.repeats):
+            npu_samples = []
+            next_npu_sample = None
+            if not args.gui and args.engine == "rk3566" and npu_load() is not None:
+                next_npu_sample = perf_counter() + 1
+            before_cpu = cpu_ticks() if not args.gui else None
+            start = perf_counter()
             with (args.output_dir / f"frames_{repeat+1}.csv").open("w", newline="") as stream:
                 writer = csv.DictWriter(stream, fields)
                 writer.writeheader()
                 rows = []
                 per_sequence = {}
+                stopped = False
                 for record in records:
                     batch = []
                     for index, (frame, row) in enumerate(replay(args.dataset, record, models), 1):
                         batch.append(row)
                         writer.writerow(row)
+                        if next_npu_sample is not None and perf_counter() >= next_npu_sample:
+                            load = npu_load()
+                            if load is not None:
+                                npu_samples.append(load)
+                            next_npu_sample = perf_counter() + 1
                         if args.gui and not display(
                             frame, row, args.metrics_only, args.box_outlines,
                             usage.sample(row) if usage is not None else None,
                         ):
+                            stopped = True
                             break
                         if index == args.limit:
                             break
                     rows.extend(batch)
                     per_sequence[record.name] = summarize(batch)
+                    if stopped:
+                        break
+                elapsed = perf_counter() - start
                 report = summarize(rows)
+                if before_cpu is not None:
+                    total, idle = cpu_ticks()
+                    ticks = total - before_cpu[0]
+                    report["cpu_percent"] = 100 * (1 - (idle - before_cpu[1]) / ticks) if ticks > 0 else None
+                    report["processing_fps"] = report["frames"] / elapsed
+                    if npu_samples:
+                        report["npu_load_percent_mean"] = float(np.mean(npu_samples))
+                    if args.engine == "rk3566":
+                        stages = ("template", "search", "head", "fused")
+                        report["npu_runtime_percent_estimate"] = 100 * sum(
+                            row.get(stage, 0.0) for row in rows for stage in stages
+                        ) / elapsed
                 report["sequences"] = per_sequence
                 reports.append(report)
                 print(f"{args.engine}/{args.variant} run {repeat+1}: "
@@ -286,7 +329,7 @@ def main():
             for name, session in models.sessions.items():
                 print(f"Profile for {name}", flush=True)
                 session.eval_perf(fix_freq=False)
-        result = dict(engine=args.engine, variant=args.variant,
+        result = dict(engine=args.engine, variant=args.variant, native_nhwc=args.native_nhwc,
                       artifact_bytes={name: (model_dir / f"{name}.rknn").stat().st_size
                                       for name in models.sessions if args.engine != "onnx"},
                       runs=reports)

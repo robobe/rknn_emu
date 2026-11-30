@@ -2,10 +2,12 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 
+from nanotrack_models import Models, SEARCH
 from rknn_nanotrack import iou, replay, summarize
 from uav_data import Sequence
 
@@ -21,6 +23,21 @@ class FakeModels:
 
 
 class ReplayTests(unittest.TestCase):
+    def test_lite2_receives_contiguous_nhwc(self):
+        models = Models.__new__(Models)
+        models.engine = "rk3566"
+        models.native_nhwc = True
+        models.timings = {}
+        session = Mock()
+        session.inference.return_value = [np.zeros(SEARCH, dtype=np.float32)]
+        models.sessions = {"search": session}
+        image = np.arange(1 * 3 * 255 * 255, dtype=np.float32).reshape(1, 3, 255, 255)
+        models.run("search", image)
+        call = session.inference.call_args.kwargs
+        self.assertEqual(call["data_format"], ["nhwc"])
+        self.assertTrue(call["inputs"][0].flags.c_contiguous)
+        np.testing.assert_array_equal(call["inputs"][0], image.transpose(0, 2, 3, 1))
+
     def test_iou(self):
         box = (0, 0, 2, 2)
         self.assertEqual(iou(box, box), 1.0)
